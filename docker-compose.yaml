@@ -1,0 +1,237 @@
+services:
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    hostname: kafka
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "8083:8083"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://0.0.0.0:9092'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
+      KAFKA_REST_HOST_NAME: rest-proxy
+      KAFKA_REST_BOOTSTRAP_SERVERS: 'kafka:29092'
+      KAFKA_REST_LISTENERS: "http://0.0.0.0:8083"
+      CLUSTER_ID: '4L6g3nShT-eMCtK--X86sw'
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - telecom_network
+
+  postgres:
+    container_name: postgres
+    image: postgres:14
+    restart: always
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-telecom_db}
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin123}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./data_base/initializer.sql:/docker-entrypoint-initdb.d/01_initializer.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d telecom_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - telecom_network
+
+  spark-master:
+    image: bitnami/spark:3.1
+    container_name: spark-master
+    environment:
+      - SPARK_MODE=master
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+      - SPARK_RPC_ENCRYPTION_ENABLED=no
+    volumes:
+      - ./jars:/home/spark/jars
+      - ./config:/app/config
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - telecom_network
+
+  spark-worker-1:
+    image: bitnami/spark:3.1
+    container_name: spark-worker-1
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=2G
+      - SPARK_WORKER_CORES=2
+    volumes:
+      - ./jars:/home/spark/jars
+      - ./config:/app/config
+    ports:
+      - "8084:8081"
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    networks:
+      - telecom_network
+
+  spark-worker-2:
+    image: bitnami/spark:3.1
+    container_name: spark-worker-2
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=2G
+      - SPARK_WORKER_CORES=2
+    volumes:
+      - ./jars:/home/spark/jars
+      - ./config:/app/config
+    ports:
+      - "8085:8081"
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    networks:
+      - telecom_network
+
+  # ===========================================
+  # PIPELINE SERVICES
+  # ===========================================
+
+  generator:
+    build:
+      context: ./generator
+      dockerfile: Dockerfile
+    container_name: generator
+    environment:
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_TOPIC: ${KAFKA_RAW_TOPIC:-raw_usage_data}
+      EVENTS_PER_SECOND: ${EVENTS_PER_SECOND:-1}
+      ERROR_RATIO: ${ERROR_RATIO:-0.05}
+      DISTRIBUTION_VOICE: ${DISTRIBUTION_VOICE:-0.6}
+      DISTRIBUTION_SMS: ${DISTRIBUTION_SMS:-0.1}
+      DISTRIBUTION_DATA: ${DISTRIBUTION_DATA:-0.3}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-telecom_db}
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin123}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - telecom_network
+    profiles:
+      - generator
+
+  mediation:
+    build:
+      context: ./mediation_engine
+      dockerfile: Dockerfile
+    container_name: mediation
+    environment:
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_RAW_TOPIC: ${KAFKA_RAW_TOPIC:-raw_usage_data}
+      KAFKA_CLEAN_TOPIC: ${KAFKA_CLEAN_TOPIC:-clean_usage_data}
+      KAFKA_DEFECTUOUS_TOPIC: ${KAFKA_DEFECTUOUS_TOPIC:-defectuous_data}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./mediation_engine:/app/data
+      - ./logs:/app/logs
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - telecom_network
+    profiles:
+      - mediation
+
+  rating:
+    build:
+      context: ./rating_engine
+      dockerfile: Dockerfile
+    container_name: rating
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-telecom_db}
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin123}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_CLEAN_TOPIC: ${KAFKA_CLEAN_TOPIC:-clean_usage_data}
+      SPARK_MASTER_URL: spark://spark-master:7077
+    volumes:
+      - ./jars:/home/spark/jars
+      - ./mediation_engine:/app/data
+      - ./config:/app/config
+    depends_on:
+      spark-master:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - telecom_network
+    profiles:
+      - rating
+
+  billing:
+    build:
+      context: ./billing_engine
+      dockerfile: Dockerfile
+    container_name: billing
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-telecom_db}
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin123}
+      SPARK_MASTER_URL: spark://spark-master:7077
+      VAT_RATE: ${VAT_RATE:-0.20}
+      REGULATORY_FEE: ${REGULATORY_FEE:-1.0}
+    volumes:
+      - ./jars:/home/spark/jars
+      - ./config:/app/config
+    depends_on:
+      spark-master:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - telecom_network
+    profiles:
+      - billing
+  
+
+volumes:
+  pgdata:
+  logs:
+
+networks:
+  telecom_network:
+    driver: bridge
+

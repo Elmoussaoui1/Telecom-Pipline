@@ -1,0 +1,10 @@
+# Billing Engine Dependencies
+# Note: PySpark is provided by bitnami/spark base image
+
+# PostgreSQL JDBC driver must be downloaded separately
+# Download: https://jdbc.postgresql.org/download/postgresql-42.2.27.jar
+# Place in: jars/postgresql-42.2.27.jar
+
+# Optional dependencies for local development/testing
+pyspark>=3.1.0
+psycopg2-binary>=2.9.0

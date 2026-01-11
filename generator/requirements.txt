@@ -1,0 +1,4 @@
+kafka-python  # Ou confluent-kafka[avro] si vous voulez utiliser Avro plus tard
+Faker         # Pour générer des données réalistes (numéros, noms, etc.)
+psycopg2-binary  # Pour la connexion PostgreSQL
+# python-dateutil # Si besoin pour manipuler les dates/timestamps

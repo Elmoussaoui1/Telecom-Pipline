@@ -1,0 +1,85 @@
+# ===========================================
+# TELECOM PIPELINE - CENTRALIZED CONFIGURATION
+# ===========================================
+
+kafka:
+  brokers: "${KAFKA_BROKERS:-kafka:29092}"
+  topics:
+    raw_usage: "${KAFKA_RAW_TOPIC:-raw_usage_data}"
+    clean_usage: "${KAFKA_CLEAN_TOPIC:-clean_usage_data}"
+    defectuous: "${KAFKA_DEFECTUOUS_TOPIC:-defectuous_data}"
+  consumer:
+    group_id: "telecom-pipeline"
+    auto_offset_reset: "latest"
+    enable_auto_commit: true
+
+database:
+  host: "${POSTGRES_HOST:-postgres}"
+  port: "${POSTGRES_PORT:-5432}"
+  name: "${POSTGRES_DB:-telecom_db}"
+  user: "${POSTGRES_USER:-admin}"
+  password: "${POSTGRES_PASSWORD:-admin123}"
+  pool_size: 10
+  max_overflow: 20
+
+generator:
+  events_per_second: "${EVENTS_PER_SECOND:-1}"
+  error_ratio: "${ERROR_RATIO:-0.05}"
+  distribution:
+    voice: "${DISTRIBUTION_VOICE:-0.6}"
+    sms: "${DISTRIBUTION_SMS:-0.1}"
+    data: "${DISTRIBUTION_DATA:-0.3}"
+  duplicate_ratio: 0.01
+
+mediation:
+  validation:
+    valid_record_types:
+      - voice
+      - sms
+      - data
+    valid_technologies:
+      - 2G
+      - 3G
+      - 4G
+      - 5G
+      - LTE
+  deduplication:
+    cache_size: 10000
+  output:
+    clean_csv: "/app/data/normalized_records.csv"
+    defect_csv: "/app/data/defectuous_records.csv"
+
+rating:
+  pricing:
+    voice:
+      unit: "second"
+      description: "Price per second of call"
+    sms:
+      unit: "message"
+      description: "Price per SMS"
+    data:
+      unit: "MB"
+      description: "Price per MB after free units"
+
+billing:
+  vat_rate: "${VAT_RATE:-0.20}"
+  regulatory_fee: "${REGULATORY_FEE:-1.0}"
+  invoice_prefix: "INV"
+  payment_terms_days: 30
+  currency: "MAD"
+
+spark:
+  master: "${SPARK_MASTER_URL:-spark://spark-master:7077}"
+  app_name: "TelecomPipeline"
+  executor_memory: "1g"
+  driver_memory: "1g"
+
+logging:
+  level: "${LOG_LEVEL:-INFO}"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  handlers:
+    - type: console
+    - type: file
+      filename: "/app/logs/pipeline.log"
+      max_bytes: 10485760  # 10MB
+      backup_count: 5
